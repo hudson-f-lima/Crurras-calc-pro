@@ -1,0 +1,15 @@
+{
+  "name": "Churrasco Calc",
+  "short_name": "Churrasco Calc",
+  "description": "Calculadora de churrasco — carne, bebida, carvão e divisão de conta",
+  "start_url": "index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#18181a",
+  "theme_color": "#f97316",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

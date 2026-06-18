@@ -1,0 +1,756 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Churrasco Calc</title>
+<link rel="manifest" href="manifest.json" />
+<meta name="theme-color" content="#f97316" />
+<link rel="icon" href="icon-192.png" />
+<link rel="apple-touch-icon" href="icon-192.png" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+<script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body>
+<div id="root"></div>
+<div id="erro-fallback" style="display:none; padding:24px; font-family:system-ui,sans-serif; color:#334155; max-width:500px; margin:40px auto; text-align:center;">
+  <div style="font-size:48px; margin-bottom:12px;">🔥</div>
+  <h2 style="font-size:18px; font-weight:700; margin-bottom:8px;">Falha ao carregar</h2>
+  <p style="font-size:14px; color:#64748b; margin-bottom:16px;">Verifique sua conexão com a internet na primeira abertura e recarregue a página.</p>
+  <button onclick="location.reload()" style="background:#f97316; color:#fff; border:none; padding:12px 24px; border-radius:14px; font-weight:700; font-size:14px;">Recarregar</button>
+  <pre id="erro-detalhe" style="margin-top:16px; font-size:11px; color:#94a3b8; white-space:pre-wrap; text-align:left;"></pre>
+</div>
+<script>
+  // Se em 8s o app não renderizou, mostra a tela de erro (em vez de tela branca)
+  window.__appCarregou = false;
+  window.addEventListener('error', function (e) {
+    if (!window.__appCarregou) {
+      document.getElementById('erro-fallback').style.display = 'block';
+      var det = document.getElementById('erro-detalhe');
+      if (det && e.message) det.textContent = e.message;
+    }
+  });
+  setTimeout(function () {
+    if (!window.__appCarregou && document.getElementById('root').children.length === 0) {
+      document.getElementById('erro-fallback').style.display = 'block';
+    }
+  }, 8000);
+</script>
+<script type="text/babel">
+const { useState, useEffect, useMemo, useRef } = React;
+
+// ============================================================
+// CATEGORIAS
+// ============================================================
+const CATEGORIAS = {
+  protein: { label: 'Proteína', plural: 'Proteínas', emoji: '🥩' },
+  carb: { label: 'Carboidrato', plural: 'Carboidratos', emoji: '🍞' },
+  salad: { label: 'Salada', plural: 'Salada & Acompanhamentos', emoji: '🥗' },
+  drink: { label: 'Bebida', plural: 'Bebidas', emoji: '🥤' },
+  other: { label: 'Outro', plural: 'Outros', emoji: '📦' },
+};
+const ORDEM_CATEGORIAS = ['protein', 'carb', 'salad', 'drink', 'other'];
+
+// ============================================================
+// DADOS INICIAIS
+// ============================================================
+const INITIAL_CONFIG = {
+  gramsPerMan: 450,
+  gramsPerWoman: 350,
+  gramsPerChild: 200,
+  eventName: 'Churrasco de Respeito',
+  eventAddress: '',
+  eventDate: '',
+  eventTime: '',
+  eventDescription: '',
+};
+
+const INITIAL_ITEMS = [
+  { id: 'picanha', name: 'Picanha', category: 'protein', meatGroup: 'NOBLE', checked: true, emoji: '🥩' },
+  { id: 'alcatra', name: 'Alcatra', category: 'protein', meatGroup: 'NOBLE', checked: false, emoji: '🥩' },
+  { id: 'panceta', name: 'Panceta', category: 'protein', meatGroup: 'TRADITIONAL', checked: false, emoji: '🥓' },
+  { id: 'linguica', name: 'Linguiça', category: 'protein', meatGroup: 'EMBUTIDO', checked: true, emoji: '🌭' },
+  { id: 'tulipa', name: 'Tulipa', category: 'protein', meatGroup: 'TRADITIONAL', checked: true, emoji: '🍗' },
+  { id: 'coracao', name: 'Coração de Frango', category: 'protein', meatGroup: 'TRADITIONAL', checked: true, emoji: '❤️' },
+  { id: 'pao-alho', name: 'Pão de Alho', category: 'carb', checked: true, emoji: '🥖', qtdPorAdulto: 2, qtdPorCrianca: 1, unidade: 'un' },
+  { id: 'queijo-coalho', name: 'Queijo Coalho', category: 'salad', checked: true, emoji: '🧀', qtdPorAdulto: 2, qtdPorCrianca: 1, unidade: 'un' },
+  { id: 'carvao', name: 'Carvão', category: 'other', checked: true, emoji: '🔥', proporcaoPorKgCarne: 5 / 6, unidade: 'kg' },
+  { id: 'cerveja', name: 'Cerveja', category: 'drink', checked: true, emoji: '🍺', qtdPorAdulto: 4, qtdPorCrianca: 0, unidade: 'latas' },
+  { id: 'refrigerante', name: 'Refrigerante', category: 'drink', checked: true, emoji: '🥤', qtdPorAdulto: 0.5, qtdPorCrianca: 0.5, unidade: 'L' },
+];
+
+// ============================================================
+// MOTOR DE CÁLCULO — generalizado, validado com testes de regressão
+// ============================================================
+function formatQtd(valor, unidade) {
+  const semEspaco = ['g', 'kg', 'ml', 'L'];
+  if (semEspaco.includes(unidade)) {
+    if (unidade === 'kg' || unidade === 'L') return `${Number.isInteger(valor) ? valor : valor.toFixed(1)}${unidade}`;
+    return `${Math.round(valor)}${unidade}`;
+  }
+  return `${Number.isInteger(valor) ? valor : valor.toFixed(1)} ${unidade}`;
+}
+
+function calculateBarbecue(men, women, children, items, config) {
+  const totalPeople = men + women + children;
+  const totalAdults = men + women;
+  const totalProteinBruta = (men * config.gramsPerMan) + (women * config.gramsPerWoman) + (children * config.gramsPerChild);
+
+  const proteinItems = items.filter(i => i.category === 'protein' && i.checked);
+  const selectedNoble = proteinItems.filter(i => i.meatGroup === 'NOBLE');
+  const selectedTraditional = proteinItems.filter(i => i.meatGroup === 'TRADITIONAL');
+  const selectedEmbutido = proteinItems.filter(i => i.meatGroup === 'EMBUTIDO');
+
+  const nobleBase = 0.5, traditionalBase = 0.3, embutidoBase = 0.2;
+  const nobleHasItems = selectedNoble.length > 0;
+  const traditionalHasItems = selectedTraditional.length > 0;
+  const embutidoHasItems = selectedEmbutido.length > 0;
+  const totalAvailableWeight = (nobleHasItems ? nobleBase : 0) + (traditionalHasItems ? traditionalBase : 0) + (embutidoHasItems ? embutidoBase : 0);
+
+  let nobleEffective = 0, traditionalEffective = 0, embutidoEffective = 0;
+  if (totalAvailableWeight > 0) {
+    nobleEffective = nobleHasItems ? (nobleBase / totalAvailableWeight) : 0;
+    traditionalEffective = traditionalHasItems ? (traditionalBase / totalAvailableWeight) : 0;
+    embutidoEffective = embutidoHasItems ? (embutidoBase / totalAvailableWeight) : 0;
+  }
+
+  const meats = [];
+  if (nobleHasItems) { const wpi = (totalProteinBruta * nobleEffective) / selectedNoble.length; selectedNoble.forEach(m => meats.push({ name: m.name, weight: wpi })); }
+  if (traditionalHasItems) { const wpi = (totalProteinBruta * traditionalEffective) / selectedTraditional.length; selectedTraditional.forEach(m => meats.push({ name: m.name, weight: wpi })); }
+  if (embutidoHasItems) { const wpi = (totalProteinBruta * embutidoEffective) / selectedEmbutido.length; selectedEmbutido.forEach(m => meats.push({ name: m.name, weight: wpi })); }
+
+  const totalMeatWeight = meats.reduce((acc, cur) => acc + cur.weight, 0);
+
+  const derivedItems = items
+    .filter(i => i.checked && i.proporcaoPorKgCarne != null)
+    .map(i => {
+      const qtd = Math.ceil((totalMeatWeight / 1000) * i.proporcaoPorKgCarne / 5) * 5;
+      return { id: i.id, label: i.name, emoji: i.emoji, raw: qtd, value: formatQtd(qtd, i.unidade), show: qtd > 0 };
+    });
+
+  const perPersonItems = items
+    .filter(i => i.checked && i.category !== 'protein' && i.proporcaoPorKgCarne == null)
+    .map(i => {
+      const qtdAdulto = i.qtdPorAdulto ?? 0;
+      const qtdCrianca = i.qtdPorCrianca ?? 0;
+      const total = (totalAdults * qtdAdulto) + (children * qtdCrianca);
+      return { id: i.id, label: i.name, emoji: i.emoji, category: i.category, raw: total, value: formatQtd(total, i.unidade), show: total > 0 };
+    });
+
+  return { totalPeople, totalAdults, meats, totalMeatWeight, derivedItems, perPersonItems };
+}
+
+function formatBarbecueMarkdown(results, guests, config, financial) {
+  const eventName = config.eventName || 'Churrasco';
+  let text = `*🔥 ${eventName.toUpperCase()}*\n\n`;
+  if (config.eventDescription) text += `_"${config.eventDescription}"_\n\n`;
+  if (config.eventDate || config.eventTime || config.eventAddress) {
+    text += `📅 *Quando:* ${config.eventDate || 'A definir'} às ${config.eventTime || 'A definir'}\n`;
+    text += `📍 *Onde:* ${config.eventAddress || 'A definir'}\n`;
+    if (config.eventAddress) text += `🔗 *Mapa:* https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(config.eventAddress)}\n`;
+    text += `\n`;
+  }
+  text += `*Convidados:* ${guests.men}H, ${guests.women}M, ${guests.children}C\n`;
+  text += `----------------------------\n`;
+  results.meats.forEach(m => { text += `• ${m.name}: ${(m.weight / 1000).toFixed(2)}kg\n`; });
+  results.perPersonItems.filter(e => e.show).forEach(e => { text += `• ${e.label}: ${e.value}\n`; });
+  results.derivedItems.filter(e => e.show).forEach(e => { text += `• ${e.label}: ${e.value}\n`; });
+  text += `----------------------------\n`;
+  text += `*Total de Carnes:* ${(results.totalMeatWeight / 1000).toFixed(2)}kg\n\n`;
+  if (financial && financial.totalCost > 0) {
+    text += `*Financeiro:*\n`;
+    text += `Valor Total: R$ ${financial.totalCost.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}\n`;
+    text += `Dividido por: ${financial.payers} pessoas\n`;
+    text += `*Valor por pessoa: R$ ${financial.costPerPerson.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}*\n\n`;
+  }
+  text += `_Gerado pelo Churrasco Calc_`;
+  return text;
+}
+
+function formatShoppingList(results, config) {
+  let list = `🛒 *LISTA DE COMPRAS: ${config.eventName || 'Churrasco'}*\n\n`;
+  if (results.meats.length > 0) {
+    list += `🥩 *PROTEÍNAS:*\n`;
+    results.meats.forEach(m => list += `- ${m.name}: ${(m.weight / 1000).toFixed(2)}kg\n`);
+  }
+  [['carb', 'CARBOIDRATOS', '🍞'], ['salad', 'SALADA & ACOMPANHAMENTOS', '🥗'], ['drink', 'BEBIDAS', '🥤'], ['other', 'OUTROS', '📦']].forEach(([cat, titulo, emoji]) => {
+    const grupo = results.perPersonItems.filter(e => e.show && e.category === cat);
+    if (grupo.length > 0) {
+      list += `\n${emoji} *${titulo}:*\n`;
+      grupo.forEach(e => list += `- ${e.label}: ${e.value}\n`);
+    }
+  });
+  const derivados = results.derivedItems.filter(e => e.show);
+  if (derivados.length > 0) {
+    list += `\n🔥 *OUTROS ITENS:*\n`;
+    derivados.forEach(d => list += `- ${d.label}: ${d.value}\n`);
+  }
+  list += `\n_Gerado pelo Churrasco Calc_`;
+  return list;
+}
+
+// ============================================================
+// PERSISTÊNCIA LOCAL
+// ============================================================
+function useLocalState(key, initial) {
+  const [state, setState] = useState(() => {
+    try {
+      const saved = localStorage.getItem(key);
+      return saved ? JSON.parse(saved) : initial;
+    } catch (e) { return initial; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem(key, JSON.stringify(state)); } catch (e) {}
+  }, [key, state]);
+  return [state, setState];
+}
+
+// ============================================================
+// COMPONENTES BASE
+// ============================================================
+const Cartao = ({ children, className = '' }) => (
+  <div className={`bg-white rounded-3xl shadow-sm border border-slate-200/70 ${className}`}>{children}</div>
+);
+
+const Titulo = ({ children, className = '' }) => (
+  <h3 className={`text-sm font-bold uppercase tracking-wide text-slate-800 ${className}`}>{children}</h3>
+);
+
+const Toast = ({ mensagem }) => mensagem ? (
+  <div className="fixed bottom-24 left-1/2 -translate-x-1/2 bg-slate-900 text-white text-sm font-semibold px-4 py-2.5 rounded-full shadow-xl z-50 max-w-[90%] text-center">
+    {mensagem}
+  </div>
+) : null;
+
+function Contador({ label, emoji, count, onInc, onDec }) {
+  return (
+    <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100 flex items-center justify-between">
+      <div className="flex items-center gap-3">
+        <span className="text-lg">{emoji}</span>
+        <span className="text-sm font-bold text-slate-700">{label}</span>
+      </div>
+      <div className="flex items-center gap-3 bg-white p-1 rounded-2xl border border-slate-200/70">
+        <button onClick={onDec} className="h-8 w-8 rounded-xl flex items-center justify-center text-slate-500 font-black hover:bg-slate-50 active:scale-90 transition-all">−</button>
+        <span className="w-7 text-center font-bold text-slate-900 tabular-nums">{count}</span>
+        <button onClick={onInc} className="h-8 w-8 rounded-xl flex items-center justify-center text-orange-600 font-black hover:bg-orange-50 active:scale-90 transition-all">+</button>
+      </div>
+    </div>
+  );
+}
+
+function ResultLinha({ label, value, emoji }) {
+  return (
+    <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-100 flex items-center justify-between">
+      <p className="text-xs font-bold text-slate-500 uppercase tracking-wide">{label}</p>
+      <div className="flex items-center gap-2">
+        <span className="text-sm font-bold text-slate-900">{value}</span>
+        <span className="text-base">{emoji}</span>
+      </div>
+    </div>
+  );
+}
+
+function gerarIdItem(nome) {
+  const base = nome.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+  return `${base || 'item'}-${Date.now().toString(36)}`;
+}
+
+// ============================================================
+// APP
+// ============================================================
+function App() {
+  const [aba, setAba] = useState('calculadora');
+  const [men, setMen] = useState(2);
+  const [women, setWomen] = useState(2);
+  const [children, setChildren] = useState(1);
+  const [totalCost, setTotalCost] = useState('0');
+  const [payers, setPayers] = useState(4);
+  const [toast, setToast] = useState('');
+
+  const [items, setItems] = useLocalState('churrasco_items_v2', INITIAL_ITEMS);
+  const [config, setConfig] = useLocalState('churrasco_config_v2', INITIAL_CONFIG);
+  const [history, setHistory] = useLocalState('churrasco_history', []);
+
+  const [mostrarForm, setMostrarForm] = useState(false);
+  const [novoItem, setNovoItem] = useState({ nome: '', categoria: 'protein', meatGroup: 'TRADITIONAL', qtdAdulto: '1', qtdCrianca: '0', unidade: 'un', emoji: '' });
+  const importInputRef = useRef(null);
+  const [shareModal, setShareModal] = useState({ aberto: false, texto: '', titulo: '' });
+  const textareaRef = useRef(null);
+
+  const results = useMemo(() => calculateBarbecue(men, women, children, items, config), [men, women, children, items, config]);
+
+  const parsedTotalCost = useMemo(() => parseFloat(totalCost.replace(',', '.')) || 0, [totalCost]);
+  const costPerPerson = useMemo(() => (isNaN(parsedTotalCost) || payers <= 0) ? 0 : parsedTotalCost / payers, [parsedTotalCost, payers]);
+
+  useEffect(() => { setPayers(men + women || 1); }, [men, women]);
+
+  const mostrarToast = (msg) => { setToast(msg); setTimeout(() => setToast(''), 2200); };
+
+  const updateConfig = (key, value) => setConfig({ ...config, [key]: value });
+  const updateItem = (id, updates) => setItems(items.map(i => i.id === id ? { ...i, ...updates } : i));
+  const removerItem = (id) => { setItems(items.filter(i => i.id !== id)); mostrarToast('Item removido'); };
+
+  const adicionarItem = () => {
+    const nome = novoItem.nome.trim();
+    if (!nome) { mostrarToast('Dê um nome ao item'); return; }
+    const emoji = novoItem.emoji.trim() || CATEGORIAS[novoItem.categoria].emoji;
+    const base = { id: gerarIdItem(nome), name: nome, emoji, category: novoItem.categoria, checked: true, custom: true };
+    const item = novoItem.categoria === 'protein'
+      ? { ...base, meatGroup: novoItem.meatGroup }
+      : { ...base, qtdPorAdulto: parseFloat(novoItem.qtdAdulto) || 0, qtdPorCrianca: parseFloat(novoItem.qtdCrianca) || 0, unidade: novoItem.unidade.trim() || 'un' };
+    setItems([...items, item]);
+    setNovoItem({ nome: '', categoria: 'protein', meatGroup: 'TRADITIONAL', qtdAdulto: '1', qtdCrianca: '0', unidade: 'un', emoji: '' });
+    setMostrarForm(false);
+    mostrarToast(`${nome} adicionado ✓`);
+  };
+
+  const resetApp = () => {
+    setMen(2); setWomen(2); setChildren(1); setTotalCost('0');
+    setItems(INITIAL_ITEMS); setConfig(INITIAL_CONFIG);
+    mostrarToast('Resetado ✓');
+  };
+
+  const saveCurrentEvent = () => {
+    const newEvent = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+      timestamp: Date.now(),
+      config: { ...config },
+      items: items.map(i => ({ ...i })),
+      guests: { men, women, children },
+      totalMeatWeight: results.totalMeatWeight,
+    };
+    setHistory([newEvent, ...history]);
+    mostrarToast('Salvo no histórico ✓');
+  };
+
+  const loadEvent = (event) => {
+    setMen(event.guests.men); setWomen(event.guests.women); setChildren(event.guests.children);
+    setConfig(event.config); setItems(event.items);
+    setAba('calculadora');
+    mostrarToast('Evento carregado ✓');
+  };
+
+  const deleteEvent = (id) => { setHistory(history.filter(e => e.id !== id)); mostrarToast('Removido'); };
+
+  const exportarHistorico = () => {
+    if (history.length === 0) { mostrarToast('Histórico vazio — nada pra exportar'); return; }
+    const blob = new Blob([JSON.stringify(history, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `churrasco-historico-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    mostrarToast('Histórico exportado ✓');
+  };
+
+  const importarHistorico = (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      try {
+        const importado = JSON.parse(ev.target.result);
+        if (!Array.isArray(importado)) throw new Error('formato inválido');
+        const idsExistentes = new Set(history.map(h => h.id));
+        const novos = importado.filter(h => h && h.id && h.timestamp && !idsExistentes.has(h.id));
+        const combinado = [...novos, ...history].sort((a, b) => b.timestamp - a.timestamp);
+        setHistory(combinado);
+        mostrarToast(novos.length > 0 ? `${novos.length} evento(s) importado(s) ✓` : 'Nenhum evento novo no arquivo');
+      } catch (err) {
+        mostrarToast('Arquivo inválido');
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  const abrirShare = async (texto, titulo) => {
+    // Web Share API — abre o menu nativo do sistema (Android/iOS)
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: titulo, text: texto });
+        return;
+      } catch (e) {
+        if (e?.name === 'AbortError') return; // usuário fechou o menu — não faz nada
+        // Outros erros: cai para o modal de fallback abaixo
+      }
+    }
+    // Fallback: abre modal interno (navegadores desktop ou contextos sem suporte)
+    setShareModal({ aberto: true, texto, titulo });
+  };
+
+  const copiarTexto = () => {
+    const texto = shareModal.texto;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(texto).then(() => mostrarToast('Copiado ✓')).catch(() => copiarFallback(texto));
+      return;
+    }
+    copiarFallback(texto);
+  };
+
+  const copiarFallback = (texto) => {
+    try {
+      const ta = textareaRef.current;
+      if (ta) { ta.value = texto; ta.select(); ta.setSelectionRange(0, 99999); document.execCommand('copy'); mostrarToast('Copiado ✓'); }
+    } catch (e) { mostrarToast('Selecione e copie manualmente'); }
+  };
+
+  const fecharShare = () => setShareModal({ aberto: false, texto: '', titulo: '' });
+
+  const compartilharConvite = () => abrirShare(
+    formatBarbecueMarkdown(results, { men, women, children }, config, { totalCost: parsedTotalCost, payers, costPerPerson }),
+    '🔥 ' + (config.eventName || 'Churrasco')
+  );
+  const compartilharLista = () => abrirShare(formatShoppingList(results, config), '🛒 Lista de compras');
+
+  const isReady = (men + women + children > 0) && items.some(i => i.checked);
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900 antialiased pb-10">
+      <Toast mensagem={toast} />
+
+      <header className="sticky top-0 z-40 backdrop-blur-md bg-white/80 border-b border-slate-200/80">
+        <div className="max-w-2xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="h-10 w-10 rounded-2xl bg-orange-500 flex items-center justify-center text-lg">🔥</div>
+            <div>
+              <h1 className="text-base sm:text-lg font-bold tracking-tight text-slate-900">Churrasco Calc</h1>
+              <p className="text-[10px] text-slate-500 font-semibold uppercase tracking-widest">O cálculo perfeito pro seu evento</p>
+            </div>
+          </div>
+        </div>
+        <div className="max-w-2xl mx-auto px-4 sm:px-6 pb-3">
+          <div className="flex gap-1 bg-slate-100 border border-slate-200/70 p-1 rounded-2xl">
+            {[['calculadora', '🧮 Calculadora'], ['config', '⚙️ Itens'], ['historico', '🕓 Histórico']].map(([id, label]) => (
+              <button key={id} onClick={() => setAba(id)} className={`flex-1 px-2 py-2 rounded-xl text-xs font-bold transition-all ${aba === id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-900'}`}>
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </header>
+
+      <main className="max-w-2xl mx-auto px-4 sm:px-6 py-6 space-y-4">
+
+        {aba === 'calculadora' && (
+          <>
+            <Cartao className="p-5 space-y-3">
+              <Titulo>📅 Detalhes do evento</Titulo>
+              <input type="text" placeholder="Nome do churrasco" value={config.eventName} onChange={(e) => updateConfig('eventName', e.target.value)}
+                className="w-full h-12 rounded-xl border border-slate-200 bg-slate-50 px-4 text-sm font-semibold focus:bg-white focus:border-orange-300 outline-none" />
+              <div className="grid grid-cols-2 gap-3">
+                <input type="date" value={config.eventDate} onChange={(e) => updateConfig('eventDate', e.target.value)}
+                  className="h-12 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm focus:bg-white focus:border-orange-300 outline-none" />
+                <input type="time" value={config.eventTime} onChange={(e) => updateConfig('eventTime', e.target.value)}
+                  className="h-12 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm focus:bg-white focus:border-orange-300 outline-none" />
+              </div>
+              <input type="text" placeholder="📍 Endereço" value={config.eventAddress} onChange={(e) => updateConfig('eventAddress', e.target.value)}
+                className="w-full h-12 rounded-xl border border-slate-200 bg-slate-50 px-4 text-sm focus:bg-white focus:border-orange-300 outline-none" />
+              <input type="text" placeholder="📝 Recado pra galera" value={config.eventDescription} onChange={(e) => updateConfig('eventDescription', e.target.value)}
+                className="w-full h-12 rounded-xl border border-slate-200 bg-slate-50 px-4 text-sm focus:bg-white focus:border-orange-300 outline-none" />
+            </Cartao>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <Cartao className="p-5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <Titulo>👥 Convidados</Titulo>
+                  <button onClick={resetApp} className="text-[10px] font-bold uppercase text-slate-400 hover:text-orange-600">🔄 Reset</button>
+                </div>
+                <Contador label="Homens" emoji="👨" count={men} onInc={() => setMen(men + 1)} onDec={() => setMen(Math.max(0, men - 1))} />
+                <Contador label="Mulheres" emoji="👩" count={women} onInc={() => setWomen(women + 1)} onDec={() => setWomen(Math.max(0, women - 1))} />
+                <Contador label="Crianças" emoji="🧒" count={children} onInc={() => setChildren(children + 1)} onDec={() => setChildren(Math.max(0, children - 1))} />
+              </Cartao>
+
+              <Cartao className="p-5 space-y-3">
+                <Titulo>💰 Financeiro</Titulo>
+                <div className="space-y-1.5">
+                  <label className="text-[10px] font-bold uppercase text-slate-500">Custo total (R$)</label>
+                  <input type="text" inputMode="decimal" value={totalCost}
+                    onChange={(e) => { const v = e.target.value; if (v === '' || /^\d*[.,]?\d*$/.test(v)) setTotalCost(v); }}
+                    className="w-full h-12 rounded-xl border border-slate-200 bg-slate-50 px-4 text-lg font-bold text-slate-900 focus:bg-white focus:border-orange-300 outline-none" placeholder="0,00" />
+                </div>
+                <Contador label="Pagantes" emoji="🧾" count={payers} onInc={() => setPayers(payers + 1)} onDec={() => setPayers(Math.max(1, payers - 1))} />
+                {costPerPerson > 0 && (
+                  <div className="p-3.5 bg-orange-500 text-white rounded-xl flex items-center justify-between">
+                    <span className="text-xs font-bold uppercase">Por pessoa</span>
+                    <span className="text-2xl font-black tabular-nums">R$ {costPerPerson.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                  </div>
+                )}
+              </Cartao>
+            </div>
+
+            <Cartao className="p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <Titulo>🍽️ Itens do churrasco</Titulo>
+                <button onClick={() => setAba('config')} className="text-[10px] font-bold uppercase text-orange-600">+ Gerenciar</button>
+              </div>
+              {ORDEM_CATEGORIAS.map(cat => {
+                const itensCategoria = items.filter(i => i.category === cat);
+                if (itensCategoria.length === 0) return null;
+                return (
+                  <div key={cat} className="space-y-2">
+                    <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">{CATEGORIAS[cat].emoji} {CATEGORIAS[cat].plural}</p>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      {itensCategoria.map((item) => (
+                        <button key={item.id} onClick={() => updateItem(item.id, { checked: !item.checked })}
+                          className={`flex items-center gap-2.5 p-3 rounded-2xl border-2 text-left transition-all ${item.checked ? 'border-orange-400 bg-orange-50' : 'border-slate-100 bg-white text-slate-400'}`}>
+                          <span className="text-base">{item.emoji}</span>
+                          <span className={`text-xs font-bold uppercase tracking-tight ${item.checked ? 'text-slate-900' : ''}`}>{item.name}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </Cartao>
+
+            <Cartao className="p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-bold uppercase tracking-wide text-slate-800 underline decoration-orange-500 decoration-4 underline-offset-4">O Cálculo</h3>
+                <div className="text-center bg-slate-50 rounded-2xl px-3 py-1.5 border border-slate-100">
+                  <p className="text-base font-black leading-none tabular-nums">{(results.totalMeatWeight / 1000).toFixed(1)}</p>
+                  <p className="text-[8px] font-bold uppercase text-slate-400">kg carne</p>
+                </div>
+              </div>
+
+              {results.meats.length > 0 && (
+                <div className="space-y-2">
+                  <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">{CATEGORIAS.protein.emoji} {CATEGORIAS.protein.plural}</p>
+                  {results.meats.map((m, idx) => (
+                    <div key={idx} className="flex items-center justify-between">
+                      <span className="text-sm font-semibold text-slate-700">{m.name}</span>
+                      <span className="text-sm font-bold text-slate-900 tabular-nums">{(m.weight / 1000).toFixed(2)}kg</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {['carb', 'salad', 'drink', 'other'].map(cat => {
+                const itens = results.perPersonItems.filter(e => e.category === cat && e.show);
+                if (itens.length === 0) return null;
+                return (
+                  <div key={cat} className="space-y-2">
+                    <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">{CATEGORIAS[cat].emoji} {CATEGORIAS[cat].plural}</p>
+                    {itens.map(e => <ResultLinha key={e.id} label={e.label} value={e.value} emoji={e.emoji} />)}
+                  </div>
+                );
+              })}
+
+              {results.derivedItems.filter(d => d.show).length > 0 && (
+                <div className="space-y-2">
+                  <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">🔥 Outros itens</p>
+                  {results.derivedItems.filter(d => d.show).map(d => <ResultLinha key={d.id} label={d.label} value={d.value} emoji={d.emoji} />)}
+                </div>
+              )}
+            </Cartao>
+
+            <div className="grid grid-cols-2 gap-3">
+              <button onClick={compartilharConvite} disabled={!isReady} className="h-14 rounded-2xl bg-orange-500 text-white font-bold uppercase text-sm disabled:opacity-40 active:scale-95 transition-all flex items-center justify-center gap-2">💬 Convite</button>
+              <button onClick={compartilharLista} disabled={!isReady} className="h-14 rounded-2xl bg-slate-900 text-white font-bold uppercase text-sm disabled:opacity-40 active:scale-95 transition-all flex items-center justify-center gap-2">🛒 Lista</button>
+            </div>
+            <button onClick={saveCurrentEvent} className="w-full h-12 rounded-2xl border-2 border-slate-200 text-slate-600 font-bold uppercase text-xs active:scale-95 transition-all flex items-center justify-center gap-2">💾 Salvar no histórico</button>
+          </>
+        )}
+
+        {aba === 'config' && (
+          <div className="space-y-4">
+            <Cartao className="p-5 space-y-4">
+              <Titulo>👤 Consumo de carne por pessoa</Titulo>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {[['gramsPerMan', 'Por homem (g)'], ['gramsPerWoman', 'Por mulher (g)'], ['gramsPerChild', 'Por criança (g)']].map(([key, label]) => (
+                  <div key={key} className="flex items-center justify-between gap-3 bg-slate-50 rounded-xl px-3 py-2 border border-slate-100">
+                    <label className="text-xs font-semibold text-slate-600 flex-1">{label}</label>
+                    <input type="number" value={config[key]} onChange={(e) => updateConfig(key, parseFloat(e.target.value) || 0)}
+                      className="w-20 h-9 rounded-lg border border-slate-200 bg-white px-2 text-sm font-bold text-center focus:border-orange-300 outline-none" />
+                  </div>
+                ))}
+              </div>
+            </Cartao>
+
+            <Cartao className="p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <Titulo>📋 Itens & quantidades</Titulo>
+                <button onClick={() => setMostrarForm(!mostrarForm)} className="text-xs font-bold text-orange-600">{mostrarForm ? 'Cancelar' : '+ Adicionar'}</button>
+              </div>
+
+              {mostrarForm && (
+                <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-3">
+                  <input type="text" placeholder="Nome do item (ex: Arroz, Vinho, Farofa...)" value={novoItem.nome}
+                    onChange={(e) => setNovoItem({ ...novoItem, nome: e.target.value })}
+                    className="w-full h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold outline-none focus:border-orange-300" />
+
+                  <div className="flex gap-1.5 flex-wrap">
+                    {ORDEM_CATEGORIAS.map(cat => (
+                      <button key={cat} onClick={() => setNovoItem({ ...novoItem, categoria: cat })}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${novoItem.categoria === cat ? 'bg-orange-500 text-white' : 'bg-white text-slate-500 border border-slate-200'}`}>
+                        {CATEGORIAS[cat].emoji} {CATEGORIAS[cat].label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {novoItem.categoria === 'protein' ? (
+                    <div className="flex gap-1.5">
+                      {[['NOBLE', 'Nobre'], ['TRADITIONAL', 'Tradicional'], ['EMBUTIDO', 'Embutido']].map(([g, label]) => (
+                        <button key={g} onClick={() => setNovoItem({ ...novoItem, meatGroup: g })}
+                          className={`flex-1 py-2 rounded-xl text-xs font-bold transition-all ${novoItem.meatGroup === g ? 'bg-slate-900 text-white' : 'bg-white text-slate-500 border border-slate-200'}`}>
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-3 gap-2">
+                      <div className="space-y-1">
+                        <label className="text-[9px] font-bold uppercase text-slate-400">Por adulto</label>
+                        <input type="number" step="any" value={novoItem.qtdAdulto} onChange={(e) => setNovoItem({ ...novoItem, qtdAdulto: e.target.value })}
+                          className="w-full h-10 rounded-lg border border-slate-200 bg-white px-2 text-sm font-bold text-center outline-none focus:border-orange-300" />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[9px] font-bold uppercase text-slate-400">Por criança</label>
+                        <input type="number" step="any" value={novoItem.qtdCrianca} onChange={(e) => setNovoItem({ ...novoItem, qtdCrianca: e.target.value })}
+                          className="w-full h-10 rounded-lg border border-slate-200 bg-white px-2 text-sm font-bold text-center outline-none focus:border-orange-300" />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[9px] font-bold uppercase text-slate-400">Unidade</label>
+                        <input type="text" placeholder="un, g, L..." value={novoItem.unidade} onChange={(e) => setNovoItem({ ...novoItem, unidade: e.target.value })}
+                          className="w-full h-10 rounded-lg border border-slate-200 bg-white px-2 text-sm font-bold text-center outline-none focus:border-orange-300" />
+                      </div>
+                    </div>
+                  )}
+
+                  <input type="text" placeholder={`Emoji (opcional, padrão ${CATEGORIAS[novoItem.categoria].emoji})`} value={novoItem.emoji}
+                    onChange={(e) => setNovoItem({ ...novoItem, emoji: e.target.value })}
+                    className="w-full h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-orange-300" />
+
+                  <button onClick={adicionarItem} className="w-full h-11 rounded-xl bg-orange-500 text-white font-bold text-sm active:scale-95 transition-all">Adicionar item</button>
+                </div>
+              )}
+
+              <div className="space-y-2">
+                {items.map(item => (
+                  <div key={item.id} className="flex items-center gap-2 p-3 bg-slate-50 rounded-xl border border-slate-100">
+                    <span className="text-base flex-shrink-0">{item.emoji}</span>
+                    <span className="text-sm font-semibold flex-1 truncate">{item.name}</span>
+
+                    {item.category === 'protein' ? (
+                      <select value={item.meatGroup} onChange={(e) => updateItem(item.id, { meatGroup: e.target.value })}
+                        className="text-xs border border-slate-200 rounded-lg px-1.5 py-1.5 bg-white outline-none flex-shrink-0">
+                        <option value="NOBLE">Nobre</option>
+                        <option value="TRADITIONAL">Tradicional</option>
+                        <option value="EMBUTIDO">Embutido</option>
+                      </select>
+                    ) : item.proporcaoPorKgCarne != null ? (
+                      <div className="flex items-center gap-1 flex-shrink-0">
+                        <input type="number" step="0.01" value={item.proporcaoPorKgCarne} title="proporção por kg de carne"
+                          onChange={(e) => updateItem(item.id, { proporcaoPorKgCarne: parseFloat(e.target.value) || 0 })}
+                          className="w-14 text-xs border border-slate-200 rounded-lg px-1 py-1.5 text-center bg-white outline-none" />
+                        <span className="text-[9px] text-slate-400">{item.unidade}/kg carne</span>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-1 flex-shrink-0">
+                        <input type="number" step="any" value={item.qtdPorAdulto} title="por adulto"
+                          onChange={(e) => updateItem(item.id, { qtdPorAdulto: parseFloat(e.target.value) || 0 })}
+                          className="w-12 text-xs border border-slate-200 rounded-lg px-1 py-1.5 text-center bg-white outline-none" />
+                        <input type="number" step="any" value={item.qtdPorCrianca} title="por criança"
+                          onChange={(e) => updateItem(item.id, { qtdPorCrianca: parseFloat(e.target.value) || 0 })}
+                          className="w-12 text-xs border border-slate-200 rounded-lg px-1 py-1.5 text-center bg-white outline-none" />
+                        <span className="text-[9px] text-slate-400 w-8 truncate">{item.unidade}</span>
+                      </div>
+                    )}
+
+                    <button onClick={() => removerItem(item.id)} className="text-slate-400 hover:text-rose-500 text-sm px-1 flex-shrink-0">🗑️</button>
+                  </div>
+                ))}
+                {items.length === 0 && <p className="text-sm text-slate-400 text-center py-6">Nenhum item. Adicione um acima.</p>}
+              </div>
+            </Cartao>
+          </div>
+        )}
+
+        {aba === 'historico' && (
+          <Cartao className="p-5">
+            <div className="flex items-center justify-between mb-4">
+              <Titulo>🕓 Eventos salvos</Titulo>
+              <div className="flex gap-2">
+                <button onClick={exportarHistorico} className="text-[10px] font-bold uppercase text-slate-500 hover:text-orange-600">⬇️ Exportar</button>
+                <button onClick={() => importInputRef.current?.click()} className="text-[10px] font-bold uppercase text-slate-500 hover:text-orange-600">⬆️ Importar</button>
+                <input type="file" accept="application/json" ref={importInputRef} onChange={importarHistorico} className="hidden" />
+              </div>
+            </div>
+            {history.length === 0 ? (
+              <p className="text-sm text-slate-400 text-center py-8">Nenhum evento salvo ainda.<br />Salve um cálculo na aba Calculadora.</p>
+            ) : (
+              <div className="space-y-2.5">
+                {history.map((ev) => (
+                  <div key={ev.id} className="p-4 rounded-2xl border border-slate-100 bg-slate-50 flex items-center justify-between gap-3">
+                    <button onClick={() => loadEvent(ev)} className="flex-1 text-left">
+                      <p className="text-sm font-bold text-slate-900">{ev.config.eventName || 'Churrasco'}</p>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        {new Date(ev.timestamp).toLocaleDateString('pt-BR')} · {ev.guests.men}H {ev.guests.women}M {ev.guests.children}C · {(ev.totalMeatWeight / 1000).toFixed(1)}kg carne
+                      </p>
+                    </button>
+                    <button onClick={() => deleteEvent(ev.id)} className="text-slate-400 hover:text-rose-500 text-lg px-1">🗑️</button>
+                  </div>
+                ))}
+              </div>
+            )}
+            <p className="text-[10px] text-slate-400 mt-4 leading-relaxed">
+              💡 Dados ficam só neste celular/navegador. Exporte de vez em quando pra ter um backup — importante antes de trocar de aparelho ou reinstalar.
+            </p>
+          </Cartao>
+        )}
+
+        <p className="text-center text-[10px] text-slate-400 font-bold uppercase tracking-widest pt-4 pb-2">
+          🔒 Dados 100% locais — sem servidor, sem conta
+        </p>
+      </main>
+
+      {/* MODAL DE FALLBACK — só aparece em desktop ou navegadores sem Web Share API */}
+      {shareModal.aberto && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4" onClick={fecharShare}>
+          <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" />
+          <div className="relative w-full max-w-lg bg-white rounded-3xl shadow-2xl overflow-hidden" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between px-5 pt-5 pb-3 border-b border-slate-100">
+              <h3 className="text-sm font-bold uppercase tracking-wide text-slate-800">{shareModal.titulo}</h3>
+              <button onClick={fecharShare} className="text-slate-400 hover:text-slate-700 text-xl leading-none">✕</button>
+            </div>
+            <div className="px-5 py-4 space-y-3">
+              <p className="text-xs text-slate-500">Copie o texto abaixo e cole no aplicativo de mensagens.</p>
+              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3 max-h-52 overflow-y-auto">
+                <pre className="text-xs text-slate-600 whitespace-pre-wrap font-sans leading-relaxed">{shareModal.texto}</pre>
+              </div>
+              <button onClick={copiarTexto} className="w-full h-12 rounded-2xl bg-orange-500 text-white font-bold text-sm active:scale-95 transition-all">
+                📋 Copiar texto
+              </button>
+              <button onClick={fecharShare} className="w-full h-11 rounded-2xl border-2 border-slate-200 text-slate-600 font-bold text-sm active:scale-95 transition-all">
+                Fechar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TEXTAREA OCULTA — fallback de cópia sem Clipboard API */}
+      <textarea ref={textareaRef} className="fixed -left-full -top-full opacity-0 w-1 h-1" readOnly aria-hidden="true" />
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+window.__appCarregou = true;
+</script>
+<script>
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('sw.js').catch(() => {});
+    });
+  }
+</script>
+</body>
+</html>
