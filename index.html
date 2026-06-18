@@ -105,23 +105,24 @@ function calculateBarbecue(men, women, children, items, config) {
   const selectedTraditional = proteinItems.filter(i => i.meatGroup === 'TRADITIONAL');
   const selectedEmbutido = proteinItems.filter(i => i.meatGroup === 'EMBUTIDO');
 
-  const nobleBase = 0.5, traditionalBase = 0.3, embutidoBase = 0.2;
+  // Proporção: 1 Noble : 3 Tradicional : 2 Embutido
+  const nobleBase = 1, traditionalBase = 3, embutidoBase = 2;
   const nobleHasItems = selectedNoble.length > 0;
   const traditionalHasItems = selectedTraditional.length > 0;
   const embutidoHasItems = selectedEmbutido.length > 0;
-  const totalAvailableWeight = (nobleHasItems ? nobleBase : 0) + (traditionalHasItems ? traditionalBase : 0) + (embutidoHasItems ? embutidoBase : 0);
+  const totalAvailableWeight = (nobleHasItems ? nobleBase : 0) + (embutidoHasItems ? embutidoBase : 0) + (traditionalHasItems ? traditionalBase : 0);
 
   let nobleEffective = 0, traditionalEffective = 0, embutidoEffective = 0;
   if (totalAvailableWeight > 0) {
     nobleEffective = nobleHasItems ? (nobleBase / totalAvailableWeight) : 0;
-    traditionalEffective = traditionalHasItems ? (traditionalBase / totalAvailableWeight) : 0;
     embutidoEffective = embutidoHasItems ? (embutidoBase / totalAvailableWeight) : 0;
+    traditionalEffective = traditionalHasItems ? (traditionalBase / totalAvailableWeight) : 0;
   }
 
   const meats = [];
   if (nobleHasItems) { const wpi = (totalProteinBruta * nobleEffective) / selectedNoble.length; selectedNoble.forEach(m => meats.push({ name: m.name, weight: wpi })); }
-  if (traditionalHasItems) { const wpi = (totalProteinBruta * traditionalEffective) / selectedTraditional.length; selectedTraditional.forEach(m => meats.push({ name: m.name, weight: wpi })); }
   if (embutidoHasItems) { const wpi = (totalProteinBruta * embutidoEffective) / selectedEmbutido.length; selectedEmbutido.forEach(m => meats.push({ name: m.name, weight: wpi })); }
+  if (traditionalHasItems) { const wpi = (totalProteinBruta * traditionalEffective) / selectedTraditional.length; selectedTraditional.forEach(m => meats.push({ name: m.name, weight: wpi })); }
 
   const totalMeatWeight = meats.reduce((acc, cur) => acc + cur.weight, 0);
 
